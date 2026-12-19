@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
 type Cat = {
@@ -12,7 +12,12 @@ type Cat = {
   scale: number;
 };
 
-// 和室（クォータービュー）の座りやすいスポット（%指定）
+type Reaction = {
+  text: string;
+  key: number;
+};
+
+// 新しく猫が参加したときの初期スポット（%指定）
 const ROOM_SPOTS = [
   { x: 50, y: 66, scale: 0.95 }, // こたつの上（中央）
   { x: 32, y: 74, scale: 1.0 },  // 左手前の座布団あたり
@@ -24,11 +29,19 @@ const ROOM_SPOTS = [
   { x: 24, y: 66, scale: 0.9 },  // 左のたたみ
 ];
 
+// タップしたときに出るセリフ・反応
+const REACTION_TEXTS = ['にゃあ', 'ごろごろ…', '♡', 'ふぁあ…', 'くるっ', '♪', '…ん？'];
+
 export default function Home() {
   const [cats, setCats] = useState<Cat[]>([]);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [reactions, setReactions] = useState<Record<string, Reaction>>({});
+
+  // 「タップ」と「ドラッグ」を見分ける用
+  const movedRef = useRef(false);
+  const startPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const fetchCats = async () => {
     const { data, error } = await supabase
@@ -36,18 +49,29 @@ export default function Home() {
       .select('*')
       .order('created_at', { ascending: true });
     if (!error && data) {
-      // すでにある猫も、一旦きれいなスポットに割り当てて表示
-      const placed = data.map((cat, i) => {
-        const spot = ROOM_SPOTS[i % ROOM_SPOTS.length];
-        return { ...cat, pos_x: spot.x, pos_y: spot.y, scale: spot.scale };
-      });
-      setCats(placed);
+      setCats(data);
     }
   };
 
   useEffect(() => {
     fetchCats();
   }, []);
+
+  const triggerReaction = (catId: string) => {
+    const text = REACTION_TEXTS[Math.floor(Math.random() * REACTION_TEXTS.length)];
+    const key = Date.now();
+    setReactions((prev) => ({ ...prev, [catId]: { text, key } }));
+
+    // 1.4秒後に吹き出しと跳ねを消す
+    setTimeout(() => {
+      setReactions((prev) => {
+        if (prev[catId]?.key !== key) return prev;
+        const next = { ...prev };
+        delete next[catId];
+        return next;
+      });
+    }, 1400);
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -70,11 +94,19 @@ export default function Home() {
         setMessage(`エラー: ${json.detail || json.error}`);
       } else {
         const spot = ROOM_SPOTS[cats.length % ROOM_SPOTS.length];
-        setCats((prev) => [
-          ...prev,
-          { ...json.cat, pos_x: spot.x, pos_y: spot.y, scale: spot.scale },
-        ]);
-        setMessage('新しい猫が集会に参加しました！ドラッグで位置を動かせます');
+        const newCat: Cat = {
+          ...json.cat,
+          pos_x: spot.x,
+          pos_y: spot.y,
+          scale: spot.scale,
+        };
+        await supabase
+          .from('cats')
+          .update({ pos_x: spot.x, pos_y: spot.y, scale: spot.scale })
+          .eq('id', newCat.id);
+
+        setCats((prev) => [...prev, newCat]);
+        setMessage('新しい猫が集会に参加しました！');
       }
     } catch {
       setMessage('通信エラーが発生しました');
@@ -84,9 +116,19 @@ export default function Home() {
     }
   };
 
-  // ドラッグ移動
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingId) return;
+
+    if (startPosRef.current) {
+      const dx = Math.abs(e.clientX - startPosRef.current.x);
+      const dy = Math.abs(e.clientY - startPosRef.current.y);
+      if (dx > 5 || dy > 5) {
+        movedRef.current = true;
+      }
+    }
+
+    if (!movedRef.current) return;
+
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100));
     const y = Math.max(20, Math.min(95, ((e.clientY - rect.top) / rect.height) * 100));
@@ -96,19 +138,50 @@ export default function Home() {
     );
   };
 
-  // 手前にいる猫ほど上に重なるように並び替え（遠近感）
+  const handlePointerUp = async () => {
+    if (!draggingId) return;
+    const targetId = draggingId;
+    const wasMoved = movedRef.current;
+    setDraggingId(null);
+    movedRef.current = false;
+    startPosRef.current = null;
+
+    // ほとんど動かしていなければ「なでる（タップ）」扱い
+    if (!wasMoved) {
+      triggerReaction(targetId);
+      return;
+    }
+
+    const movedCat = cats.find((c) => c.id === targetId);
+    if (movedCat) {
+      const { error } = await supabase
+        .from('cats')
+        .update({
+          pos_x: Math.round(movedCat.pos_x * 10) / 10,
+          pos_y: Math.round(movedCat.pos_y * 10) / 10,
+        })
+        .eq('id', movedCat.id);
+
+      if (error) {
+        setMessage('位置の保存に失敗しました');
+      } else {
+        setMessage('位置を保存しました');
+      }
+    }
+  };
+
   const sortedCats = [...cats].sort((a, b) => a.pos_y - b.pos_y);
 
   return (
     <main className="min-h-screen bg-[#f5efe6] flex flex-col items-center p-4 gap-4">
-      <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会（仮モード）</h1>
+      <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会</h1>
 
       {/* 和室エリア */}
       <div
         className="relative w-full max-w-md aspect-square bg-[#d8c39e] rounded-xl overflow-hidden border-4 border-[#8c6b4a] shadow-md touch-none"
         onPointerMove={handlePointerMove}
-        onPointerUp={() => setDraggingId(null)}
-        onPointerLeave={() => setDraggingId(null)}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerUp}
       >
         <img
           src="/rooms/washitsu-kotatsu.jpg"
@@ -117,27 +190,51 @@ export default function Home() {
           style={{ imageRendering: 'pixelated' }}
         />
 
-        {sortedCats.map((cat) => (
-          <img
-            key={cat.id}
-            src={cat.image_url}
-            alt="猫"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              setDraggingId(cat.id);
-            }}
-            className="absolute cursor-grab active:cursor-grabbing select-none"
-            style={{
-              left: `${cat.pos_x}%`,
-              top: `${cat.pos_y}%`,
-              transform: `translate(-50%, -100%) scaleX(${cat.flip_x ? -1 : 1}) scale(${cat.scale})`,
-              transformOrigin: 'bottom center',
-              imageRendering: 'pixelated',
-              height: '18%', // 全体のサイズを少し小さめに調整（18%）
-              width: 'auto',
-            }}
-          />
-        ))}
+        {sortedCats.map((cat) => {
+          const reaction = reactions[cat.id];
+          return (
+            <div
+              key={cat.id}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setDraggingId(cat.id);
+                movedRef.current = false;
+                startPosRef.current = { x: e.clientX, y: e.clientY };
+              }}
+              className="absolute cursor-grab active:cursor-grabbing select-none"
+              style={{
+                left: `${cat.pos_x}%`,
+                top: `${cat.pos_y}%`,
+                transform: 'translate(-50%, -100%)',
+                height: '18%',
+              }}
+            >
+              {/* 吹き出し */}
+              {reaction && (
+                <div
+                  key={reaction.key}
+                  className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap bg-white/95 text-[#4a3b2c] text-xs font-bold px-2 py-0.5 rounded-full border border-[#8c6b4a]/40 shadow-sm pointer-events-none animate-bounce"
+                >
+                  {reaction.text}
+                </div>
+              )}
+
+              {/* 猫本体 */}
+              <img
+                src={cat.image_url}
+                alt="猫"
+                className="h-full w-auto pointer-events-none select-none transition-transform duration-150"
+                style={{
+                  transform: `scaleX(${cat.flip_x ? -1 : 1}) scale(${cat.scale}) ${
+                    reaction ? 'translateY(-6px)' : ''
+                  }`,
+                  transformOrigin: 'bottom center',
+                  imageRendering: 'pixelated',
+                }}
+              />
+            </div>
+          );
+        })}
       </div>
 
       <label className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] text-white font-bold py-2.5 px-5 rounded-full shadow">
@@ -153,7 +250,7 @@ export default function Home() {
 
       {message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
       <p className="text-xs text-[#7a6855]">
-        現在の参加数：{cats.length} 匹（猫はドラッグで動かせます）
+        現在の参加数：{cats.length} 匹（タップでなでる／ドラッグで移動）
       </p>
     </main>
   );
