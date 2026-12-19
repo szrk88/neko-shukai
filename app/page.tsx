@@ -270,7 +270,7 @@ export default function Home() {
                       reaction ? 'translateY(-6px)' : ''
                     }`,
                     transformOrigin: 'bottom center',
-                    imageRendering: 'auto',
+                    imageRendering: 'pixelated',
                   }}
                 />
               </div>

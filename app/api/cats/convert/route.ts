@@ -70,7 +70,7 @@ async function removeBgFloodFill(
     .trim()
     .resize({
       height: targetHeight,
-      kernel: sharp.kernel.lanczos3,
+      kernel: sharp.kernel.nearest,
     })
     .png()
     .toBuffer();
