@@ -13,7 +13,7 @@ const supabase = createClient(
 async function removeBgFloodFill(
   inputBuffer: Buffer,
   tolerance = 40,
-  targetHeight = 256
+  targetHeight = 384
 ): Promise<Buffer> {
   const { data, info } = await sharp(inputBuffer)
     .ensureAlpha()
@@ -72,7 +72,7 @@ async function removeBgFloodFill(
       height: targetHeight,
       kernel: sharp.kernel.lanczos3,
     })
-    .sharpen(1.2)
+    .sharpen(2.0)
     .png()
     .toBuffer();
 }
