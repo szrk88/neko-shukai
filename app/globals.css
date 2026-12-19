@@ -34,3 +34,16 @@ body {
   user-select: none;
   -webkit-touch-callout: none;
 }
+@keyframes cat-breathe {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.03);
+  }
+}
+
+.animate-cat-breathe {
+  animation: cat-breathe 3.4s ease-in-out infinite;
+  transform-origin: bottom center;
+}

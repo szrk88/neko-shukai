@@ -17,7 +17,8 @@ type Reaction = {
   key: number;
 };
 
-// 新しく猫が参加したときの初期スポット（%指定）
+type TimeMode = 'auto' | 'day' | 'evening' | 'night';
+
 const ROOM_SPOTS = [
   { x: 50, y: 66, scale: 0.95 }, // こたつの上（中央）
   { x: 32, y: 74, scale: 1.0 },  // 左手前の座布団あたり
@@ -29,19 +30,28 @@ const ROOM_SPOTS = [
   { x: 24, y: 66, scale: 0.9 },  // 左のたたみ
 ];
 
-// タップしたときに出るセリフ・反応
 const REACTION_TEXTS = ['にゃあ', 'ごろごろ…', '♡', 'ふぁあ…', 'くるっ', '♪', '…ん？'];
+
+function getTimePeriod(hour: number): 'day' | 'evening' | 'night' {
+  if (hour >= 6 && hour < 16) return 'day';
+  if (hour >= 16 && hour < 19) return 'evening';
+  return 'night';
+}
 
 export default function Home() {
   const [cats, setCats] = useState<Cat[]>([]);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reactions, setReactions] = useState<Record<string, Reaction>>({});
+  const [showRuleModal, setShowRuleModal] = useState(false);
+  const [timeMode, setTimeMode] = useState<TimeMode>('auto');
+  const [currentHour, setCurrentHour] = useState<number>(12);
 
-  // 「タップ」と「ドラッグ」を見分ける用
   const movedRef = useRef(false);
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchCats = async () => {
     const { data, error } = await supabase
@@ -55,14 +65,16 @@ export default function Home() {
 
   useEffect(() => {
     fetchCats();
+    setCurrentHour(new Date().getHours());
   }, []);
+
+  const activePeriod = timeMode === 'auto' ? getTimePeriod(currentHour) : timeMode;
 
   const triggerReaction = (catId: string) => {
     const text = REACTION_TEXTS[Math.floor(Math.random() * REACTION_TEXTS.length)];
     const key = Date.now();
     setReactions((prev) => ({ ...prev, [catId]: { text, key } }));
 
-    // 1.4秒後に吹き出しと跳ねを消す
     setTimeout(() => {
       setReactions((prev) => {
         if (prev[catId]?.key !== key) return prev;
@@ -116,6 +128,20 @@ export default function Home() {
     }
   };
 
+  const handleDeleteSelected = async () => {
+    if (!selectedId) return;
+    if (!confirm('この猫を和室から退出させますか？')) return;
+
+    const { error } = await supabase.from('cats').delete().eq('id', selectedId);
+    if (error) {
+      setMessage('退出に失敗しました（SupabaseのDELETE権限を確認してください）');
+    } else {
+      setCats((prev) => prev.filter((c) => c.id !== selectedId));
+      setSelectedId(null);
+      setMessage('猫が和室から退出しました');
+    }
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingId) return;
 
@@ -146,8 +172,8 @@ export default function Home() {
     movedRef.current = false;
     startPosRef.current = null;
 
-    // ほとんど動かしていなければ「なでる（タップ）」扱い
     if (!wasMoved) {
+      setSelectedId(targetId);
       triggerReaction(targetId);
       return;
     }
@@ -172,6 +198,14 @@ export default function Home() {
 
   const sortedCats = [...cats].sort((a, b) => a.pos_y - b.pos_y);
 
+  // 時間帯ごとの色味オーバーレイ
+  const overlayClass =
+    activePeriod === 'evening'
+      ? 'bg-orange-500/20 mix-blend-multiply'
+      : activePeriod === 'night'
+      ? 'bg-indigo-950/35'
+      : 'bg-transparent';
+
   return (
     <main className="min-h-screen bg-[#f5efe6] flex flex-col items-center p-4 gap-4">
       <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会</h1>
@@ -182,6 +216,7 @@ export default function Home() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        onPointerDown={() => setSelectedId(null)}
       >
         <img
           src="/rooms/washitsu-kotatsu.jpg"
@@ -190,8 +225,9 @@ export default function Home() {
           style={{ imageRendering: 'pixelated' }}
         />
 
-        {sortedCats.map((cat) => {
+        {sortedCats.map((cat, idx) => {
           const reaction = reactions[cat.id];
+          const isSelected = selectedId === cat.id;
           return (
             <div
               key={cat.id}
@@ -209,7 +245,6 @@ export default function Home() {
                 height: '18%',
               }}
             >
-              {/* 吹き出し */}
               {reaction && (
                 <div
                   key={reaction.key}
@@ -219,39 +254,140 @@ export default function Home() {
                 </div>
               )}
 
-              {/* 猫本体 */}
-              <img
-                src={cat.image_url}
-                alt="猫"
-                className="h-full w-auto pointer-events-none select-none transition-transform duration-150"
-                style={{
-                  transform: `scaleX(${cat.flip_x ? -1 : 1}) scale(${cat.scale}) ${
-                    reaction ? 'translateY(-6px)' : ''
-                  }`,
-                  transformOrigin: 'bottom center',
-                  imageRendering: 'pixelated',
-                }}
-              />
+              {/* 呼吸モーション用ラッパー */}
+              <div
+                className="h-full"
+                style={{ animationDelay: `${(idx * 0.7) % 3}s` }}
+              >
+                <img
+                  src={cat.image_url}
+                  alt="猫"
+                  className={`h-full w-auto pointer-events-none select-none transition-transform duration-150 ${
+                    isSelected ? 'drop-shadow-[0_0_4px_rgba(255,200,100,0.95)]' : ''
+                  }`}
+                  style={{
+                    transform: `scaleX(${cat.flip_x ? -1 : 1}) scale(${cat.scale}) ${
+                      reaction ? 'translateY(-6px)' : ''
+                    }`,
+                    transformOrigin: 'bottom center',
+                    imageRendering: 'pixelated',
+                  }}
+                />
+              </div>
             </div>
           );
         })}
+
+        {/* 時間帯オーバーレイ（操作の邪魔をしないよう pointer-events-none） */}
+        <div
+          className={`absolute inset-0 pointer-events-none transition-colors duration-700 ${overlayClass}`}
+        />
       </div>
 
-      <label className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] text-white font-bold py-2.5 px-5 rounded-full shadow">
-        {uploading ? '処理中...' : '猫の画像を追加する'}
-        <input
-          type="file"
-          accept="image/*"
-          className="hidden"
+      {/* 時間帯の切り替えボタン */}
+      <div className="flex items-center gap-1.5 bg-[#e8dfd2] p-1 rounded-full text-xs">
+        {(
+          [
+            ['auto', '自動'],
+            ['day', '昼'],
+            ['evening', '夕方'],
+            ['night', '夜'],
+          ] as [TimeMode, string][]
+        ).map(([mode, label]) => (
+          <button
+            key={mode}
+            onClick={() => setTimeMode(mode)}
+            className={`px-3 py-1 rounded-full font-bold transition-colors ${
+              timeMode === mode
+                ? 'bg-[#8c6b4a] text-white shadow-sm'
+                : 'text-[#6e5a46] hover:bg-white/50'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* 隠れたファイル選択input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        disabled={uploading}
+        onChange={handleFileChange}
+      />
+
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => setShowRuleModal(true)}
           disabled={uploading}
-          onChange={handleFileChange}
-        />
-      </label>
+          className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-full shadow"
+        >
+          {uploading ? '処理中...' : '猫の画像を追加する'}
+        </button>
+
+        {selectedId && (
+          <button
+            onClick={handleDeleteSelected}
+            className="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm font-bold py-2.5 px-4 rounded-full shadow-sm"
+          >
+            退出させる
+          </button>
+        )}
+      </div>
 
       {message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
       <p className="text-xs text-[#7a6855]">
-        現在の参加数：{cats.length} 匹（タップでなでる／ドラッグで移動）
+        現在の参加数：{cats.length} 匹（タップでなでる・選択／ドラッグで移動）
       </p>
+
+      {/* ルール確認モーダル */}
+      {showRuleModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          onClick={() => setShowRuleModal(false)}
+        >
+          <div
+            className="bg-[#faf6f0] border-2 border-[#8c6b4a] rounded-2xl max-w-xs w-full p-5 shadow-xl flex flex-col gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-base font-bold text-[#4a3b2c] text-center">
+              参加まえの小さなお願い
+            </h2>
+
+            <ul className="text-sm text-[#4a3b2c] space-y-2 list-disc pl-5">
+              <li>
+                <strong>1匹だけ</strong>が写っている写真を選んでください
+              </li>
+              <li>
+                <strong>人や顔</strong>が写り込んでいないものを使ってください
+              </li>
+              <li>
+                和室には<strong>変換後のドット絵のみ</strong>が公開されます
+              </li>
+            </ul>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                onClick={() => {
+                  setShowRuleModal(false);
+                  fileInputRef.current?.click();
+                }}
+                className="w-full bg-[#8c6b4a] hover:bg-[#73563a] text-white font-bold py-2.5 rounded-full shadow text-sm"
+              >
+                OK、画像を選ぶ
+              </button>
+              <button
+                onClick={() => setShowRuleModal(false)}
+                className="w-full bg-transparent hover:bg-[#e8dfd2] text-[#7a6855] font-bold py-2 rounded-full text-sm"
+              >
+                やめる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
