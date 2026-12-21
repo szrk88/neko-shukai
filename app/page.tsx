@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { CatRoomControls } from '@/components/CatRoomControls';
+import { clampCatScale, CAT_SCALE_STEP, shareRoomUrl } from '@/lib/cat-ui';
 
 type Cat = {
   id: string;
@@ -20,14 +22,14 @@ type Reaction = {
 type TimeMode = 'auto' | 'day' | 'evening' | 'night';
 
 const ROOM_SPOTS = [
-  { x: 50, y: 66, scale: 0.95 }, // こたつの上（中央）
-  { x: 32, y: 74, scale: 1.0 },  // 左手前の座布団あたり
-  { x: 66, y: 76, scale: 1.0 },  // 右手前の座布団あたり
-  { x: 62, y: 58, scale: 0.85 }, // 右奥の座布団あたり
-  { x: 38, y: 60, scale: 0.85 }, // 左奥の座布団あたり
-  { x: 58, y: 47, scale: 0.72 }, // 縁側（奥）
-  { x: 45, y: 83, scale: 1.05 }, // 手前のたたみ
-  { x: 24, y: 66, scale: 0.9 },  // 左のたたみ
+  { x: 50, y: 66, scale: 0.95 },
+  { x: 32, y: 74, scale: 1.0 },
+  { x: 66, y: 76, scale: 1.0 },
+  { x: 62, y: 58, scale: 0.85 },
+  { x: 38, y: 60, scale: 0.85 },
+  { x: 58, y: 47, scale: 0.72 },
+  { x: 45, y: 83, scale: 1.05 },
+  { x: 24, y: 66, scale: 0.9 },
 ];
 
 const REACTION_TEXTS = ['にゃあ', 'ごろごろ…', '♡', 'ふぁあ…', 'くるっ', '♪', '…ん？'];
@@ -48,6 +50,8 @@ export default function Home() {
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [timeMode, setTimeMode] = useState<TimeMode>('auto');
   const [currentHour, setCurrentHour] = useState<number>(12);
+  const [isPhotoMode, setIsPhotoMode] = useState(false);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
 
   const movedRef = useRef(false);
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -59,7 +63,13 @@ export default function Home() {
       .select('*')
       .order('created_at', { ascending: true });
     if (!error && data) {
-      setCats(data);
+      setCats(
+        data.map((c) => ({
+          ...c,
+          scale: typeof c.scale === 'number' ? c.scale : 1.0,
+          flip_x: Boolean(c.flip_x),
+        }))
+      );
     }
   };
 
@@ -69,6 +79,14 @@ export default function Home() {
   }, []);
 
   const activePeriod = timeMode === 'auto' ? getTimePeriod(currentHour) : timeMode;
+  const selectedCat = cats.find((c) => c.id === selectedId) ?? null;
+
+  const showToast = (text: string) => {
+    setShareMessage(text);
+    setTimeout(() => {
+      setShareMessage((prev) => (prev === text ? null : prev));
+    }, 2000);
+  };
 
   const triggerReaction = (catId: string) => {
     const text = REACTION_TEXTS[Math.floor(Math.random() * REACTION_TEXTS.length)];
@@ -111,6 +129,7 @@ export default function Home() {
           pos_x: spot.x,
           pos_y: spot.y,
           scale: spot.scale,
+          flip_x: Boolean(json.cat?.flip_x),
         };
         await supabase
           .from('cats')
@@ -120,8 +139,8 @@ export default function Home() {
         setCats((prev) => [...prev, newCat]);
         setMessage('新しい猫が集会に参加しました！');
       }
-    } catch {
-      setMessage('通信エラーが発生しました');
+    } catch (err) {
+      setMessage('通信エラー: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -139,6 +158,45 @@ export default function Home() {
       setCats((prev) => prev.filter((c) => c.id !== selectedId));
       setSelectedId(null);
       setMessage('猫が和室から退出しました');
+    }
+  };
+
+  const handleChangeScale = async (delta: number) => {
+    if (!selectedCat) return;
+    const nextScale = clampCatScale(selectedCat.scale + delta);
+    setCats((prev) =>
+      prev.map((c) => (c.id === selectedCat.id ? { ...c, scale: nextScale } : c))
+    );
+    const { error } = await supabase
+      .from('cats')
+      .update({ scale: nextScale })
+      .eq('id', selectedCat.id);
+    if (error) {
+      setMessage('サイズの保存に失敗しました');
+    }
+  };
+
+  const handleToggleFlip = async () => {
+    if (!selectedCat) return;
+    const nextFlip = !selectedCat.flip_x;
+    setCats((prev) =>
+      prev.map((c) => (c.id === selectedCat.id ? { ...c, flip_x: nextFlip } : c))
+    );
+    const { error } = await supabase
+      .from('cats')
+      .update({ flip_x: nextFlip })
+      .eq('id', selectedCat.id);
+    if (error) {
+      setMessage('向きの保存に失敗しました');
+    }
+  };
+
+  const handleShare = async () => {
+    const result = await shareRoomUrl('猫の集会');
+    if (result === 'copied') {
+      showToast('リンクをコピーしました');
+    } else if (result === 'shared') {
+      showToast('共有しました');
     }
   };
 
@@ -198,7 +256,6 @@ export default function Home() {
 
   const sortedCats = [...cats].sort((a, b) => a.pos_y - b.pos_y);
 
-  // 時間帯ごとの色味オーバーレイ
   const overlayClass =
     activePeriod === 'evening'
       ? 'bg-orange-500/20 mix-blend-multiply'
@@ -208,7 +265,23 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-[#f5efe6] flex flex-col items-center p-4 gap-4">
-      <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会</h1>
+      <CatRoomControls
+        selectedCatId={isPhotoMode ? null : selectedCat?.id ?? null}
+        selectedScale={selectedCat?.scale ?? 1.0}
+        isPhotoMode={isPhotoMode}
+        shareMessage={shareMessage}
+        onChangeScale={handleChangeScale}
+        onToggleFlip={handleToggleFlip}
+        onTogglePhotoMode={() => {
+          setSelectedId(null);
+          setIsPhotoMode((prev) => !prev);
+        }}
+        onShare={handleShare}
+      />
+
+      {!isPhotoMode && (
+        <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会</h1>
+      )}
 
       {/* 和室エリア */}
       <div
@@ -227,25 +300,28 @@ export default function Home() {
 
         {sortedCats.map((cat, idx) => {
           const reaction = reactions[cat.id];
-          const isSelected = selectedId === cat.id;
+          const isSelected = !isPhotoMode && selectedId === cat.id;
           return (
             <div
               key={cat.id}
               onPointerDown={(e) => {
+                if (isPhotoMode) return;
                 e.stopPropagation();
                 setDraggingId(cat.id);
                 movedRef.current = false;
                 startPosRef.current = { x: e.clientX, y: e.clientY };
               }}
-              className="absolute cursor-grab active:cursor-grabbing select-none"
+              className={`absolute select-none ${
+                isPhotoMode ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'
+              }`}
               style={{
                 left: `${cat.pos_x}%`,
                 top: `${cat.pos_y}%`,
                 transform: 'translate(-50%, -100%)',
-                height: '18%',
+                height: '22%',
               }}
             >
-              {reaction && (
+              {reaction && !isPhotoMode && (
                 <div
                   key={reaction.key}
                   className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap bg-white/95 text-[#4a3b2c] text-xs font-bold px-2 py-0.5 rounded-full border border-[#8c6b4a]/40 shadow-sm pointer-events-none animate-bounce"
@@ -254,7 +330,6 @@ export default function Home() {
                 </div>
               )}
 
-              {/* 呼吸モーション用ラッパー */}
               <div
                 className="h-full"
                 style={{ animationDelay: `${(idx * 0.7) % 3}s` }}
@@ -278,69 +353,71 @@ export default function Home() {
           );
         })}
 
-        {/* 時間帯オーバーレイ（操作の邪魔をしないよう pointer-events-none） */}
         <div
           className={`absolute inset-0 pointer-events-none transition-colors duration-700 ${overlayClass}`}
         />
       </div>
 
-      {/* 時間帯の切り替えボタン */}
-      <div className="flex items-center gap-1.5 bg-[#e8dfd2] p-1 rounded-full text-xs">
-        {(
-          [
-            ['auto', '自動'],
-            ['day', '昼'],
-            ['evening', '夕方'],
-            ['night', '夜'],
-          ] as [TimeMode, string][]
-        ).map(([mode, label]) => (
-          <button
-            key={mode}
-            onClick={() => setTimeMode(mode)}
-            className={`px-3 py-1 rounded-full font-bold transition-colors ${
-              timeMode === mode
-                ? 'bg-[#8c6b4a] text-white shadow-sm'
-                : 'text-[#6e5a46] hover:bg-white/50'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {!isPhotoMode && (
+        <>
+          {/* 時間帯の切り替えボタン */}
+          <div className="flex items-center gap-1.5 bg-[#e8dfd2] p-1 rounded-full text-xs">
+            {(
+              [
+                ['auto', '自動'],
+                ['day', '昼'],
+                ['evening', '夕方'],
+                ['night', '夜'],
+              ] as [TimeMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                onClick={() => setTimeMode(mode)}
+                className={`px-3 py-1 rounded-full font-bold transition-colors ${
+                  timeMode === mode
+                    ? 'bg-[#8c6b4a] text-white shadow-sm'
+                    : 'text-[#6e5a46] hover:bg-white/50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-      {/* 隠れたファイル選択input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        disabled={uploading}
-        onChange={handleFileChange}
-      />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            disabled={uploading}
+            onChange={handleFileChange}
+          />
 
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => setShowRuleModal(true)}
-          disabled={uploading}
-          className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-full shadow"
-        >
-          {uploading ? '処理中...' : '猫の画像を追加する'}
-        </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowRuleModal(true)}
+              disabled={uploading}
+              className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-full shadow"
+            >
+              {uploading ? '処理中...' : '猫の画像を追加する'}
+            </button>
 
-        {selectedId && (
-          <button
-            onClick={handleDeleteSelected}
-            className="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm font-bold py-2.5 px-4 rounded-full shadow-sm"
-          >
-            退出させる
-          </button>
-        )}
-      </div>
+            {selectedId && (
+              <button
+                onClick={handleDeleteSelected}
+                className="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm font-bold py-2.5 px-4 rounded-full shadow-sm"
+              >
+                退出させる
+              </button>
+            )}
+          </div>
 
-      {message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
-      <p className="text-xs text-[#7a6855]">
-        現在の参加数：{cats.length} 匹（タップでなでる・選択／ドラッグで移動）
-      </p>
+          {message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
+          <p className="text-xs text-[#7a6855]">
+            現在の参加数：{cats.length} 匹（タップでなでる・選択／ドラッグで移動）
+          </p>
+        </>
+      )}
 
       {/* ルール確認モーダル */}
       {showRuleModal && (

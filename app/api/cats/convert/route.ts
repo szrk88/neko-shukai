@@ -1,15 +1,126 @@
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { createClient } from '@supabase/supabase-js';
+import { GoogleGenAI } from '@google/genai';
+import {
+  checkGenerationGuard,
+  recordGenerationLog,
+} from '@/lib/generation-guard';
+
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-/**
- * 四隅からつながっている背景色だけを透明化する（フラッドフィル）
- */
+function getSupabaseAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) {
+    console.error("Missing Supabase admin env:", { hasUrl: Boolean(url), hasServiceKey: Boolean(serviceKey) });
+  }
+  return createClient(
+    url!,
+    serviceKey || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false } }
+  );
+}
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+
+async function checkImageSafetyWithGemini(
+  inputBuffer: Buffer,
+  mimeType: string
+): Promise<{ ok: boolean; reason: 'ok' | 'human' | 'nsfw' | 'other' }> {
+  const base64Image = inputBuffer.toString('base64');
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-3.5-flash-lite',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType, data: base64Image } },
+          {
+            text: [
+              'この画像が「猫の集会」アプリに投稿可能か判定してください。',
+              'ルール：猫・犬・亀・鳥・小動物などのペット単体はOK。',
+              '人間の顔・自撮り・人物が主役の写真、わいせつ/性的、暴力的、グロテスク、文字だらけのスクショはNG。',
+              'JSONのみで返答: {"ok":boolean,"reason":"ok|human|nsfw|other"}',
+            ].join('\n'),
+          },
+        ],
+      },
+    ],
+    config: { responseMimeType: 'application/json' },
+  });
+
+  try {
+    const parsed = JSON.parse(response.text ?? '{}');
+    return {
+      ok: Boolean(parsed.ok),
+      reason:
+        parsed.reason === 'human' ||
+        parsed.reason === 'nsfw' ||
+        parsed.reason === 'other'
+          ? parsed.reason
+          : 'other',
+    };
+  } catch {
+    return { ok: false, reason: 'other' };
+  }
+}
+
+async function convertCatWithGemini(
+  inputBuffer: Buffer,
+  mimeType: string
+): Promise<Buffer> {
+  const base64Image = inputBuffer.toString('base64');
+
+  const prompt = [
+    'この写真に写っている猫を、絵柄だけ「日本の和室（2Dゲーム背景）に馴染む、細いこげ茶色の輪郭線がある繊細なピクセルアート風イラスト」に変換してください。',
+    '最優先事項（絶対守ること）:',
+    '- 別の猫に描き換えないこと。デフォルメや過度なキャラクター化はしないこと。',
+    '- 写真の猫の「毛柄の左右の配置・色の割合・顔の形・耳の形や角度・目の色と形・鼻の色・体型（ふっくら/細身）」を忠実に再現し、飼い主が見て「うちの子そのまま」と分かるようにすること。',
+    '- ポーズはおすわり（sitting）で全身が途切れず画面中央に収まること。',
+    '- 背景透過処理のため、背景は必ず完全な単色の鮮やかな黄緑（#00FF00）にし、床の影・模様・テキスト・枠線は一切描かないこと。',
+  ].join('\n');
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-2.5-flash-image',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType: mimeType || 'image/jpeg',
+              data: base64Image,
+            },
+          },
+        ],
+      },
+    ],
+    config: { responseModalities: ['IMAGE'] },
+  });
+
+  const parts = response.candidates?.[0]?.content?.parts ?? [];
+  const imagePart = parts.find((p) => p.inlineData?.data);
+
+  if (!imagePart?.inlineData?.data) {
+    throw new Error('Gemini から画像が返ってきませんでした');
+  }
+
+  return Buffer.from(imagePart.inlineData.data, 'base64');
+}
+
 async function removeBgFloodFill(
   inputBuffer: Buffer,
   tolerance = 40,
@@ -25,10 +136,17 @@ async function removeBgFloodFill(
   const bgG = data[1];
   const bgB = data[2];
 
-  const isBg = (idx: number) =>
-    Math.abs(data[idx] - bgR) <= tolerance &&
-    Math.abs(data[idx + 1] - bgG) <= tolerance &&
-    Math.abs(data[idx + 2] - bgB) <= tolerance;
+  const isBg = (idx: number) => {
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const nearCorner =
+      Math.abs(r - bgR) <= tolerance &&
+      Math.abs(g - bgG) <= tolerance &&
+      Math.abs(b - bgB) <= tolerance;
+    const isGreenScreen = g > 80 && g - r > 20 && g - b > 20;
+    return nearCorner || isGreenScreen;
+  };
 
   const visited = new Uint8Array(width * height);
   const queue: number[] = [
@@ -68,17 +186,20 @@ async function removeBgFloodFill(
 
   return sharp(data, { raw: { width, height, channels } })
     .trim()
-    .resize({
-      height: targetHeight,
-      kernel: sharp.kernel.lanczos3,
-    })
-    .sharpen(2.0)
+    .resize({ height: targetHeight, kernel: sharp.kernel.lanczos3 })
+    .sharpen({ sigma: 1.5 })
     .png()
     .toBuffer();
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const supabaseAdmin = getSupabaseAdmin();
+    const guard = await checkGenerationGuard(supabaseAdmin, req);
+    if (!guard.ok) {
+      return NextResponse.json({ error: guard.error }, { status: guard.status });
+    }
+
     const formData = await req.formData();
     const file = formData.get('image');
 
@@ -89,15 +210,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const inputArrayBuffer = await file.arrayBuffer();
-    // 仮モード：AIを通さず、そのまま透過＆64px化（0円検証用）
-    const outputBuffer = await removeBgFloodFill(
-      Buffer.from(inputArrayBuffer),
-      40,
-      64
-    );
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      return NextResponse.json(
+        { error: 'JPEG / PNG / WebP の画像を選んでください' },
+        { status: 400 }
+      );
+    }
 
-    // 1. Supabase Storage の 'cats' バケットに保存
+    if (file.size > MAX_FILE_BYTES) {
+      return NextResponse.json(
+        { error: '画像サイズは 5MB 以下にしてください' },
+        { status: 400 }
+      );
+    }
+
+    const inputBuffer = Buffer.from(await file.arrayBuffer());
+
+    const metadata = await sharp(inputBuffer).metadata();
+    if (!metadata.width || !metadata.height) {
+      return NextResponse.json(
+        { error: '画像を読み込めませんでした' },
+        { status: 400 }
+      );
+    }
+
+    const safety = await checkImageSafetyWithGemini(inputBuffer, file.type);
+    if (!safety.ok) {
+      return NextResponse.json(
+        {
+          error:
+            safety.reason === 'human'
+              ? '人物や顔写真は登録できません。ペットの写真を選んでください。'
+              : 'この画像は登録できませんでした。',
+        },
+        { status: 400 }
+      );
+    }
+
+    await recordGenerationLog(supabaseAdmin, guard.clientKey);
+
+    const generatedBuffer = await convertCatWithGemini(inputBuffer, file.type);
+    const outputBuffer = await removeBgFloodFill(generatedBuffer, 25, 384);
+
     const fileName = `cat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     const { error: uploadError } = await supabase.storage
       .from('cats')
@@ -110,14 +264,12 @@ export async function POST(req: NextRequest) {
       throw uploadError;
     }
 
-    // 2. 公開URLを取得
     const { data: urlData } = supabase.storage
       .from('cats')
       .getPublicUrl(fileName);
 
-    // 3. 和室のランダムな位置に配置して DB に登録
-    const posX = Math.floor(15 + Math.random() * 70); // 15%〜85%
-    const posY = Math.floor(45 + Math.random() * 35); // 45%〜80%
+    const posX = Math.floor(15 + Math.random() * 70);
+    const posY = Math.floor(45 + Math.random() * 35);
     const flipX = Math.random() > 0.5;
 
     const { data: inserted, error: insertError } = await supabase
@@ -142,7 +294,7 @@ export async function POST(req: NextRequest) {
     console.error('Convert/Save error:', err);
     return NextResponse.json(
       {
-        error: '画像の透過・保存に失敗しました',
+        error: '画像の変換・透過・保存に失敗しました',
         detail: err instanceof Error ? err.message : String(err),
       },
       { status: 500 }
