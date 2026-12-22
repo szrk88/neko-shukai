@@ -1,13 +1,28 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL || "https://neko-shukai.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "猫の集会",
   description: "こたつと縁側のある和室に、みんなの猫が集まるゆるい仮想空間です。",
   openGraph: {
     title: "猫の集会",
     description: "こたつと縁側のある和室に、みんなの猫が集まるゆるい仮想空間です。",
-    images: ["/rooms/washitsu-kotatsu.jpg"],
+    url: "/",
+    siteName: "猫の集会",
+    locale: "ja_JP",
+    type: "website",
+    images: [
+      {
+        url: "/rooms/washitsu-kotatsu.jpg",
+        width: 1200,
+        height: 630,
+        alt: "こたつと縁側のある和室に集まる猫たち",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
