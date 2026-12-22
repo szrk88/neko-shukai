@@ -32,7 +32,13 @@ function getSupabaseAdmin() {
   );
 }
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+function getAi() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is missing");
+  }
+  return new GoogleGenAI({ apiKey, vertexai: false });
+}
 
 async function checkImageSafetyWithGemini(
   inputBuffer: Buffer,
@@ -40,7 +46,7 @@ async function checkImageSafetyWithGemini(
 ): Promise<{ ok: boolean; reason: 'ok' | 'human' | 'nsfw' | 'other' }> {
   const base64Image = inputBuffer.toString('base64');
 
-  const response = await ai.models.generateContent({
+  const response = await getAi().models.generateContent({
     model: 'gemini-3.5-flash-lite',
     contents: [
       {
@@ -92,7 +98,7 @@ async function convertCatWithGemini(
     '- 背景透過処理のため、背景は必ず完全な単色の鮮やかな黄緑（#00FF00）にし、床の影・模様・テキスト・枠線は一切描かないこと。',
   ].join('\n');
 
-  const response = await ai.models.generateContent({
+  const response = await getAi().models.generateContent({
     model: 'gemini-2.5-flash-image',
     contents: [
       {
