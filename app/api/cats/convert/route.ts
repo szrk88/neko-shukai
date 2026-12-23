@@ -280,7 +280,7 @@ export async function POST(req: NextRequest) {
     const posY = Math.floor(45 + Math.random() * 35);
     const flipX = Math.random() > 0.5;
 
-    const { data: inserted, error: insertError } = await supabase
+    const { data: inserted, error: insertError } = await supabaseAdmin
       .from('cats')
       .insert({
         owner_token: ownerToken,
