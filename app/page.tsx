@@ -183,7 +183,7 @@ export default function Home() {
         setUploadTip("");
       }
     } catch (err) {
-      const rawErr = json.detail ?? json.error; const errText = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr); setMessage("エラー (" + res.status + "): " + (errText || "不明なエラー"));
+      setMessage("通信エラー: " + (err instanceof Error ? err.message : String(err)));
       setUploadProgress(0);
       setUploadTip("");
     } finally {
