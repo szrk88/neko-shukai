@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { createClient } from '@supabase/supabase-js';
@@ -259,7 +260,7 @@ export async function POST(req: NextRequest) {
     const outputBuffer = await removeBgFloodFill(generatedBuffer, 25, 384);
 
     const fileName = `cat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    const { error: uploadError } = await supabase.storage
+    const { error: uploadError } = await supabaseAdmin.storage
       .from('cats')
       .upload(fileName, outputBuffer, {
         contentType: 'image/png',
@@ -270,17 +271,20 @@ export async function POST(req: NextRequest) {
       throw uploadError;
     }
 
-    const { data: urlData } = supabase.storage
+    const { data: urlData } = supabaseAdmin.storage
       .from('cats')
       .getPublicUrl(fileName);
 
     const posX = Math.floor(15 + Math.random() * 70);
+    const ownerToken = crypto.randomUUID();
     const posY = Math.floor(45 + Math.random() * 35);
     const flipX = Math.random() > 0.5;
 
     const { data: inserted, error: insertError } = await supabase
       .from('cats')
       .insert({
+        owner_token: ownerToken,
+        is_in_room: true,
         image_url: urlData.publicUrl,
         pose: 'sitting',
         pos_x: posX,
@@ -295,7 +299,7 @@ export async function POST(req: NextRequest) {
       throw insertError;
     }
 
-    return NextResponse.json({ cat: inserted }, { status: 200 });
+    return NextResponse.json({ cat: inserted, ownerToken }, { status: 200 });
   } catch (err) {
     console.error('Convert/Save error:', err);
     return NextResponse.json(

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { CONVERT_LOADING_STEPS, prepareCatImageForUpload } from "@/lib/client-image";
 import { supabase } from '@/lib/supabase';
 import { CatRoomControls } from '@/components/CatRoomControls';
 import { clampCatScale, CAT_SCALE_STEP, shareRoomUrl } from '@/lib/cat-ui';
@@ -43,6 +44,8 @@ function getTimePeriod(hour: number): 'day' | 'evening' | 'night' {
 export default function Home() {
   const [cats, setCats] = useState<Cat[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadTip, setUploadTip] = useState("");
   const [message, setMessage] = useState('');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -57,10 +60,28 @@ export default function Home() {
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const getOwnerTokenForCat = (catId: string): string | null => {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem("neko_owner_" + catId);
+  };
+  const saveOwnerTokenForCat = (catId: string, token?: string | null) => {
+    if (typeof window === "undefined" || !catId || !token) return;
+    window.localStorage.setItem("neko_owner_" + catId, token);
+  };
+  const postRoomState = async (payload: Record<string, unknown>) => {
+    const res = await fetch("/api/cats/room-state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return { res, json: await res.json().catch(() => ({})) };
+  };
+
   const fetchCats = async () => {
     const { data, error } = await supabase
       .from('cats')
-      .select('*')
+      .select('id, image_url, pose, pos_x, pos_y, flip_x, scale, is_in_room, created_at')
+      .eq('is_in_room', true)
       .order('created_at', { ascending: true });
     if (!error && data) {
       setCats(
@@ -108,21 +129,41 @@ export default function Home() {
     if (!file) return;
 
     setUploading(true);
-    setMessage('透過して和室に配置中...');
+    setUploadProgress(8);
+    setUploadTip(CONVERT_LOADING_STEPS[0].tip);
+    setMessage(CONVERT_LOADING_STEPS[0].label);
+
+    let progress = 8;
+    const timer = window.setInterval(() => {
+      progress = Math.min(92, progress + (progress < 50 ? 7 : progress < 80 ? 4 : 1.5));
+      const rounded = Math.round(progress);
+      setUploadProgress(rounded);
+      const currentStep = [...CONVERT_LOADING_STEPS].reverse().find((s) => rounded >= s.at);
+      if (currentStep) {
+        setMessage(currentStep.label);
+        setUploadTip(currentStep.tip);
+      }
+    }, 450);
 
     try {
+      const preparedFile = await prepareCatImageForUpload(file);
       const formData = new FormData();
-      formData.append('image', file);
+      formData.append("image", preparedFile);
 
-      const res = await fetch('/api/cats/convert', {
-        method: 'POST',
+      const res = await fetch("/api/cats/convert", {
+        method: "POST",
         body: formData,
       });
       const json = await res.json();
 
       if (!res.ok) {
-        setMessage(`エラー: ${json.detail || json.error}`);
+        const rawErr = json?.detail ?? json?.error ?? json;
+        const errText = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr);
+        setMessage("エラー (" + res.status + "): " + (errText || "不明なエラー"));
+        setUploadProgress(0);
+        setUploadTip("");
       } else {
+        setUploadProgress(100);
         const spot = ROOM_SPOTS[cats.length % ROOM_SPOTS.length];
         const newCat: Cat = {
           ...json.cat,
@@ -131,19 +172,24 @@ export default function Home() {
           scale: spot.scale,
           flip_x: Boolean(json.cat?.flip_x),
         };
-        await supabase
-          .from('cats')
-          .update({ pos_x: spot.x, pos_y: spot.y, scale: spot.scale })
-          .eq('id', newCat.id);
+        saveOwnerTokenForCat(newCat.id, json.ownerToken);
+        const ownerToken = getOwnerTokenForCat(newCat.id);
+        if (ownerToken) {
+          await postRoomState({ catId: newCat.id, ownerToken, posX: spot.x, posY: spot.y, scale: spot.scale });
+        }
 
         setCats((prev) => [...prev, newCat]);
-        setMessage('新しい猫が集会に参加しました！');
+        setMessage("新しい猫が集会に参加しました！");
+        setUploadTip("");
       }
     } catch (err) {
-      setMessage('通信エラー: ' + (err instanceof Error ? err.message : String(err)));
+      const rawErr = json.detail ?? json.error; const errText = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr); setMessage("エラー (" + res.status + "): " + (errText || "不明なエラー"));
+      setUploadProgress(0);
+      setUploadTip("");
     } finally {
+      window.clearInterval(timer);
       setUploading(false);
-      e.target.value = '';
+      e.target.value = "";
     }
   };
 
@@ -151,9 +197,14 @@ export default function Home() {
     if (!selectedId) return;
     if (!confirm('この猫を和室から退出させますか？')) return;
 
-    const { error } = await supabase.from('cats').delete().eq('id', selectedId);
-    if (error) {
-      setMessage('退出に失敗しました（SupabaseのDELETE権限を確認してください）');
+    const ownerToken = getOwnerTokenForCat(selectedId);
+    if (!ownerToken) {
+      setMessage("この端末で登録した猫のみ、おやすみ（ひかえ室へ移す）できます");
+      return;
+    }
+    const { res, json } = await postRoomState({ catId: selectedId, ownerToken, isInRoom: false });
+    if (!res.ok) {
+      setMessage(json?.error === "forbidden_or_not_found" ? "他の人の猫は操作できません" : "ひかえ室への移動に失敗しました");
     } else {
       setCats((prev) => prev.filter((c) => c.id !== selectedId));
       setSelectedId(null);
@@ -167,12 +218,10 @@ export default function Home() {
     setCats((prev) =>
       prev.map((c) => (c.id === selectedCat.id ? { ...c, scale: nextScale } : c))
     );
-    const { error } = await supabase
-      .from('cats')
-      .update({ scale: nextScale })
-      .eq('id', selectedCat.id);
-    if (error) {
-      setMessage('サイズの保存に失敗しました');
+    const ownerToken = getOwnerTokenForCat(selectedCat.id);
+    if (ownerToken) {
+      const { res } = await postRoomState({ catId: selectedCat.id, ownerToken, scale: nextScale });
+      if (!res.ok) setMessage("サイズの保存に失敗しました");
     }
   };
 
@@ -182,12 +231,10 @@ export default function Home() {
     setCats((prev) =>
       prev.map((c) => (c.id === selectedCat.id ? { ...c, flip_x: nextFlip } : c))
     );
-    const { error } = await supabase
-      .from('cats')
-      .update({ flip_x: nextFlip })
-      .eq('id', selectedCat.id);
-    if (error) {
-      setMessage('向きの保存に失敗しました');
+    const ownerToken = getOwnerTokenForCat(selectedCat.id);
+    if (ownerToken) {
+      const { res } = await postRoomState({ catId: selectedCat.id, ownerToken, flipX: nextFlip });
+      if (!res.ok) setMessage("向きの保存に失敗しました");
     }
   };
 
@@ -238,18 +285,15 @@ export default function Home() {
 
     const movedCat = cats.find((c) => c.id === targetId);
     if (movedCat) {
-      const { error } = await supabase
-        .from('cats')
-        .update({
-          pos_x: Math.round(movedCat.pos_x * 10) / 10,
-          pos_y: Math.round(movedCat.pos_y * 10) / 10,
-        })
-        .eq('id', movedCat.id);
-
-      if (error) {
-        setMessage('位置の保存に失敗しました');
-      } else {
-        setMessage('位置を保存しました');
+      const ownerToken = getOwnerTokenForCat(movedCat.id);
+      if (ownerToken) {
+        const { res } = await postRoomState({
+          catId: movedCat.id,
+          ownerToken,
+          posX: Math.round(movedCat.pos_x * 10) / 10,
+          posY: Math.round(movedCat.pos_y * 10) / 10,
+        });
+        setMessage(res.ok ? "位置を保存しました" : "位置の保存に失敗しました");
       }
     }
   };
