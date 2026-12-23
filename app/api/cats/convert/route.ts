@@ -305,7 +305,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: '画像の変換・透過・保存に失敗しました',
-        detail: err instanceof Error ? err.message : String(err),
+        detail: err instanceof Error ? err.message : (typeof err === "object" && err !== null && "message" in err ? String((err as { message: unknown }).message) : JSON.stringify(err)),
       },
       { status: 500 }
     );
