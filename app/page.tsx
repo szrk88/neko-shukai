@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CONVERT_LOADING_STEPS, prepareCatImageForUpload } from "@/lib/client-image";
 import { supabase } from '@/lib/supabase';
 import { CatRoomControls } from '@/components/CatRoomControls';
-import { clampCatScale, CAT_SCALE_STEP, shareRoomUrl } from '@/lib/cat-ui';
+import { clampCatScale, shareRoomUrl } from '@/lib/cat-ui';
 
 type Cat = {
   id: string;
@@ -23,14 +23,14 @@ type Reaction = {
 type TimeMode = 'auto' | 'day' | 'evening' | 'night';
 
 const ROOM_SPOTS = [
-  { x: 50, y: 66, scale: 0.95 },
-  { x: 32, y: 74, scale: 1.0 },
-  { x: 66, y: 76, scale: 1.0 },
-  { x: 62, y: 58, scale: 0.85 },
-  { x: 38, y: 60, scale: 0.85 },
-  { x: 58, y: 47, scale: 0.72 },
-  { x: 45, y: 83, scale: 1.05 },
-  { x: 24, y: 66, scale: 0.9 },
+  { x: 50, y: 66, scale: 1.15 },
+  { x: 32, y: 74, scale: 1.2 },
+  { x: 66, y: 76, scale: 1.2 },
+  { x: 62, y: 58, scale: 1.05 },
+  { x: 38, y: 60, scale: 1.05 },
+  { x: 58, y: 47, scale: 0.95 },
+  { x: 45, y: 83, scale: 1.25 },
+  { x: 24, y: 66, scale: 1.1 },
 ];
 
 const REACTION_TEXTS = ['にゃあ', 'ごろごろ…', '♡', 'ふぁあ…', 'くるっ', '♪', '…ん？'];
@@ -49,6 +49,7 @@ export default function Home() {
   const [message, setMessage] = useState('');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [reactions, setReactions] = useState<Record<string, Reaction>>({});
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [timeMode, setTimeMode] = useState<TimeMode>('auto');
@@ -95,8 +96,11 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchCats();
-    setCurrentHour(new Date().getHours());
+    const timer = window.setTimeout(() => {
+      void fetchCats();
+      setCurrentHour(new Date().getHours());
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const activePeriod = timeMode === 'auto' ? getTimePeriod(currentHour) : timeMode;
@@ -195,16 +199,15 @@ export default function Home() {
 
   const handleDeleteSelected = async () => {
     if (!selectedId) return;
-    if (!confirm('この猫を和室から退出させますか？')) return;
-
+    setShowExitConfirm(false);
     const ownerToken = getOwnerTokenForCat(selectedId);
     if (!ownerToken) {
-      setMessage("この端末で登録した猫のみ、おやすみ（ひかえ室へ移す）できます");
+      setMessage("この端末で登録した猫のみ退出させられます");
       return;
     }
     const { res, json } = await postRoomState({ catId: selectedId, ownerToken, isInRoom: false });
     if (!res.ok) {
-      setMessage(json?.error === "forbidden_or_not_found" ? "他の人の猫は操作できません" : "ひかえ室への移動に失敗しました");
+      setMessage(json?.error === "forbidden_or_not_found" ? "他の人の猫は操作できません" : "退出に失敗しました");
     } else {
       setCats((prev) => prev.filter((c) => c.id !== selectedId));
       setSelectedId(null);
@@ -308,23 +311,9 @@ export default function Home() {
       : 'bg-transparent';
 
   return (
-    <main className="min-h-screen bg-[#f5efe6] flex flex-col items-center p-4 gap-4">
-      <CatRoomControls
-        selectedCatId={isPhotoMode ? null : selectedCat?.id ?? null}
-        selectedScale={selectedCat?.scale ?? 1.0}
-        isPhotoMode={isPhotoMode}
-        shareMessage={shareMessage}
-        onChangeScale={handleChangeScale}
-        onToggleFlip={handleToggleFlip}
-        onTogglePhotoMode={() => {
-          setSelectedId(null);
-          setIsPhotoMode((prev) => !prev);
-        }}
-        onShare={handleShare}
-      />
-
+    <main className="min-h-screen bg-[#f5efe6] flex flex-col items-center pt-14 px-4 pb-6 sm:p-4 gap-4">
       {!isPhotoMode && (
-        <h1 className="text-xl font-bold text-[#4a3b2c]">猫の集会</h1>
+        <h1 className="text-xl font-bold text-[#4a3b2c] text-center px-20 sm:px-0">猫の集会</h1>
       )}
 
       {/* 和室エリア */}
@@ -362,7 +351,7 @@ export default function Home() {
                 left: `${cat.pos_x}%`,
                 top: `${cat.pos_y}%`,
                 transform: 'translate(-50%, -100%)',
-                height: '22%',
+                height: '30%',
               }}
             >
               {reaction && !isPhotoMode && (
@@ -402,6 +391,20 @@ export default function Home() {
         />
       </div>
 
+      <CatRoomControls
+        selectedCatId={isPhotoMode ? null : selectedCat?.id ?? null}
+        selectedScale={selectedCat?.scale ?? 1.0}
+        isPhotoMode={isPhotoMode}
+        shareMessage={shareMessage}
+        onChangeScale={handleChangeScale}
+        onToggleFlip={handleToggleFlip}
+        onTogglePhotoMode={() => {
+          setSelectedId(null);
+          setIsPhotoMode((prev) => !prev);
+        }}
+        onShare={handleShare}
+      />
+
       {!isPhotoMode && (
         <>
           {/* 時間帯の切り替えボタン */}
@@ -437,26 +440,46 @@ export default function Home() {
             onChange={handleFileChange}
           />
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setShowRuleModal(true)}
-              disabled={uploading}
-              className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-full shadow"
-            >
-              {uploading ? '処理中...' : '猫の画像を追加する'}
-            </button>
-
-            {selectedId && (
+          <div className="flex flex-col items-center gap-2.5 w-full">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
-                onClick={handleDeleteSelected}
-                className="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm font-bold py-2.5 px-4 rounded-full shadow-sm"
+                onClick={() => setShowRuleModal(true)}
+                disabled={uploading}
+                className="cursor-pointer bg-[#8c6b4a] hover:bg-[#73563a] disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-full shadow"
               >
-                退出させる
+                {uploading ? '処理中...' : '猫の画像を追加する'}
               </button>
+
+              {selectedId && getOwnerTokenForCat(selectedId) && (
+                <button
+                  onClick={() => setShowExitConfirm(true)}
+                  className="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm font-bold py-2.5 px-4 rounded-full shadow-sm"
+                >
+                  退出させる
+                </button>
+              )}
+            </div>
+
+            {uploading && (
+              <div className="w-full max-w-md space-y-1.5 rounded-xl bg-[#fff8ee] border border-[#e6d5bc] px-4 py-3 text-xs text-[#5a4632] shadow-sm">
+                <div className="flex items-center justify-between gap-2 font-medium">
+                  <span>{message || 'ドット絵に変換中…'}</span>
+                  <span className="tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#eadbc3]">
+                  <div
+                    className="h-full rounded-full bg-[#8c6b4a] transition-all duration-300"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+                {uploadTip && (
+                  <p className="text-[11px] text-[#7c664f]">{uploadTip}</p>
+                )}
+              </div>
             )}
           </div>
 
-          {message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
+          {!uploading && message && <p className="text-sm text-[#4a3b2c]">{message}</p>}
           <p className="text-xs text-[#7a6855]">
             現在の参加数：{cats.length} 匹（タップでなでる・選択／ドラッグで移動）
           </p>
@@ -509,6 +532,41 @@ export default function Home() {
           </div>
         </div>
       )}
-    </main>
+    
+      {showExitConfirm && selectedId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setShowExitConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-amber-200 bg-[#fffaf0] p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-bold text-stone-800">
+              和室から退出させますか？
+            </h3>
+            <p className="mt-2 text-sm text-stone-600">
+              この猫を和室から退出させます。いつでも新しい猫を追加できます。
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+              >
+                キャンセル
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+              >
+                退出させる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+</main>
   );
 }

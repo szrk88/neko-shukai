@@ -15,11 +15,6 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -139,9 +134,15 @@ async function removeBgFloodFill(
     .toBuffer({ resolveWithObject: true });
 
   const { width, height, channels } = info;
-  const bgR = data[0];
-  const bgG = data[1];
-  const bgB = data[2];
+  const cornerOffsets = [
+    0,
+    (width - 1) * channels,
+    (height - 1) * width * channels,
+    ((height - 1) * width + (width - 1)) * channels,
+  ];
+  const bgR = Math.round(cornerOffsets.reduce((s, o) => s + data[o], 0) / cornerOffsets.length);
+  const bgG = Math.round(cornerOffsets.reduce((s, o) => s + data[o + 1], 0) / cornerOffsets.length);
+  const bgB = Math.round(cornerOffsets.reduce((s, o) => s + data[o + 2], 0) / cornerOffsets.length);
 
   const isBg = (idx: number) => {
     const r = data[idx];
@@ -151,7 +152,7 @@ async function removeBgFloodFill(
       Math.abs(r - bgR) <= tolerance &&
       Math.abs(g - bgG) <= tolerance &&
       Math.abs(b - bgB) <= tolerance;
-    const isGreenScreen = g > 80 && g - r > 20 && g - b > 20;
+    const isGreenScreen = g > 65 && g - r > 15 && g - b > 15;
     return nearCorner || isGreenScreen;
   };
 

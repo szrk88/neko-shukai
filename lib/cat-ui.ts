@@ -1,5 +1,5 @@
-export const MIN_CAT_SCALE = 0.75;
-export const MAX_CAT_SCALE = 1.35;
+export const MIN_CAT_SCALE = 0.85;
+export const MAX_CAT_SCALE = 1.6;
 export const CAT_SCALE_STEP = 0.1;
 
 export function clampCatScale(value: number): number {

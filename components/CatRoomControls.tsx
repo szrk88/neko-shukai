@@ -66,7 +66,7 @@ export function CatRoomControls({
       )}
 
       {selectedCatId && (
-        <div className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 shadow-md backdrop-blur-sm">
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2 rounded-full bg-white/95 px-3 py-1.5 shadow-md backdrop-blur-sm">
           <button
             type="button"
             onClick={() => onChangeScale(-0.1)}

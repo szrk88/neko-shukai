@@ -22,7 +22,8 @@ export async function checkGenerationGuard(
 > {
   const { count, error: countError } = await supabaseAdmin
     .from('cats')
-    .select('*', { count: 'exact', head: true });
+    .select('*', { count: 'exact', head: true })
+    .eq('is_in_room', true);
 
   if (countError) {
     console.error('checkGenerationGuard cats countError:', countError);
@@ -57,7 +58,7 @@ export async function checkGenerationGuard(
       return {
         ok: false,
         status: 429,
-        error: '少し時間を置いてからお試しください',
+        error: '少し時間を置いてから（約1分・60秒）お試しください',
       };
     }
     if (recentLogs.length >= DAILY_LIMIT) {
