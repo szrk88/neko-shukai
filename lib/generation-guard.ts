@@ -58,7 +58,7 @@ export async function checkGenerationGuard(
       return {
         ok: false,
         status: 429,
-        error: '少し時間を置いてから（約1分・60秒）お試しください',
+        error: '少し時間を置いてからお試しください(約1分)',
       };
     }
     if (recentLogs.length >= DAILY_LIMIT) {

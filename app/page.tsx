@@ -163,7 +163,7 @@ export default function Home() {
       if (!res.ok) {
         const rawErr = json?.detail ?? json?.error ?? json;
         const errText = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr);
-        setMessage("エラー (" + res.status + "): " + (errText || "不明なエラー"));
+        setMessage(errText || "不明なエラー");
         setUploadProgress(0);
         setUploadTip("");
       } else {
