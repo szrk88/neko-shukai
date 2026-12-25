@@ -264,8 +264,9 @@ export default function Home() {
     if (!movedRef.current) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(20, Math.min(95, ((e.clientY - rect.top) / rect.height) * 100));
+    /* NEKO_SAFE_CLAMP_V1 */
+    const x = Math.max(12, Math.min(88, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(34, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100));
 
     setCats((prev) =>
       prev.map((cat) => (cat.id === draggingId ? { ...cat, pos_x: x, pos_y: y } : cat))
@@ -351,7 +352,10 @@ export default function Home() {
                 left: `${cat.pos_x}%`,
                 top: `${cat.pos_y}%`,
                 transform: 'translate(-50%, -100%)',
+/* NEKO_ASPECT_SAFE_V1 */
                 height: '30%',
+                width: 'max-content',
+                maxWidth: 'none',
               }}
             >
               {reaction && !isPhotoMode && (
@@ -370,7 +374,7 @@ export default function Home() {
                 <img
                   src={cat.image_url}
                   alt="猫"
-                  className={`h-full w-auto pointer-events-none select-none transition-transform duration-150 ${
+                  className={`h-full w-auto max-w-none shrink-0 pointer-events-none select-none transition-transform duration-150 ${
                     isSelected ? 'drop-shadow-[0_0_4px_rgba(255,200,100,0.95)]' : ''
                   }`}
                   style={{
