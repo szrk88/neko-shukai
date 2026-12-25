@@ -39,7 +39,8 @@ function getAi() {
 async function checkImageSafetyWithGemini(
   inputBuffer: Buffer,
   mimeType: string
-): Promise<{ ok: boolean; reason: 'ok' | 'human' | 'nsfw' | 'other' }> {
+/* NEKO_ANIMAL_COUNT_V1 */
+): Promise<{ ok: boolean; reason: 'ok' | 'human' | 'nsfw' | 'other' | 'multiple_animals' }> {
   const base64Image = inputBuffer.toString('base64');
 
   const response = await getAi().models.generateContent({
@@ -52,9 +53,9 @@ async function checkImageSafetyWithGemini(
           {
             text: [
               'この画像が「猫の集会」アプリに投稿可能か判定してください。',
-              'ルール：猫・犬・亀・鳥・小動物などのペット単体はOK。',
+              'ルール：猫・犬・亀・鳥・小動物などのペット単体（1匹だけ）はOK。動物が2匹以上写っている場合はNG。',
               '人間の顔・自撮り・人物が主役の写真、わいせつ/性的、暴力的、グロテスク、文字だらけのスクショはNG。',
-              'JSONのみで返答: {"ok":boolean,"reason":"ok|human|nsfw|other"}',
+              'JSONのみで返答: {"ok":boolean,"animalCount":number,"reason":"ok|human|nsfw|multiple_animals|other"}',
             ].join('\n'),
           },
         ],
@@ -65,6 +66,10 @@ async function checkImageSafetyWithGemini(
 
   try {
     const parsed = JSON.parse(response.text ?? '{}');
+    const animalCount = typeof parsed.animalCount === 'number' && Number.isFinite(parsed.animalCount) ? parsed.animalCount : 1;
+    if (animalCount >= 2 || parsed.reason === 'multiple_animals') {
+      return { ok: false, reason: 'multiple_animals' };
+    }
     return {
       ok: Boolean(parsed.ok),
       reason:
@@ -247,9 +252,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            safety.reason === 'human'
-              ? '人物や顔写真は登録できません。ペットの写真を選んでください。'
-              : 'この画像は登録できませんでした。',
+            safety.reason === 'multiple_animals'
+              ? '動物は1匹だけ写っている写真を選んでください。'
+              : safety.reason === 'human'
+                ? '人物や顔写真は登録できません。ペットの写真を選んでください。'
+                : 'この画像は登録できませんでした。',
         },
         { status: 400 }
       );
