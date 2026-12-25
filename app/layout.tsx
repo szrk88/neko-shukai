@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: "/rooms/washitsu-kotatsu.jpg",
+        url: "/rooms/og-washitsu-kotatsu.jpg",
         width: 1200,
         height: 630,
         alt: "こたつと縁側のある和室に集まる猫たち",
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "猫の集会",
     description: "こたつと縁側のある和室に、みんなの猫が集まるゆるい仮想空間です。",
-    images: ["/rooms/washitsu-kotatsu.jpg"],
+    images: ["/rooms/og-washitsu-kotatsu.jpg"],
   },
 };
 
